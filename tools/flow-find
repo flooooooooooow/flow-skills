@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# flow-find - search the Flow standard library and examples for a symbol.
+#
+# Usage:
+#   flow-find sample_rate          # functions, structs, and uses
+#   flow-find "evolves as"         # any pattern
+#   flow-find --defs gfx_          # definitions only
+#   flow-find --files "evolves as" # matching filenames only
+
+set -uo pipefail
+# Resolve through the symlink the installer creates in ~/.local/bin.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+# shellcheck source=flow-common.sh
+if [ -f "$DIR/flow-common.sh" ]; then
+    . "$DIR/flow-common.sh"
+else
+    . "$HOME/.local/share/flow-skills/flow-common.sh"
+fi
+
+MODE="all"
+case "${1:-}" in
+    --defs)  MODE="defs"; shift ;;
+    --files) MODE="files"; shift ;;
+    -h|--help|"")
+        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0 ;;
+esac
+
+PATTERN="$1"
+HOME_DIR="$(flow_home || true)"
+if [ -z "$HOME_DIR" ]; then
+    say "No Flow checkout found. Set FLOW_HOME to one:"
+    say "  export FLOW_HOME=\$HOME/flow"
+    exit 1
+fi
+
+STD="$HOME_DIR/lib/stdlib"
+EX="$HOME_DIR/examples"
+
+case "$MODE" in
+    files)
+        say "files matching '$PATTERN'"
+        grep -rl --include='*.flow' -- "$PATTERN" "$STD" "$EX" 2>/dev/null |
+            sed "s|$HOME_DIR/||" | sort
+        ;;
+    defs)
+        say "definitions matching '$PATTERN'"
+        grep -rn --include='*.flow' -E "^(export )?(function|struct|enum|effect|capability|flow|const) .*$PATTERN" \
+            "$STD" "$EX" 2>/dev/null | sed "s|$HOME_DIR/||"
+        ;;
+    all)
+        say "== definitions in the standard library =="
+        grep -rn --include='*.flow' -E "^(export )?(function|struct|enum|effect|capability|flow|const) .*$PATTERN" \
+            "$STD" 2>/dev/null | sed "s|$HOME_DIR/||" | head -40
+
+        say ""
+        say "== definitions in examples =="
+        grep -rn --include='*.flow' -E "^(export )?(function|struct|enum|effect|capability|flow|const) .*$PATTERN" \
+            "$EX" 2>/dev/null | sed "s|$HOME_DIR/||" | head -20
+
+        say ""
+        say "== files that use it =="
+        grep -rl --include='*.flow' -- "$PATTERN" "$STD" "$EX" 2>/dev/null |
+            sed "s|$HOME_DIR/||" | sort | head -30
+
+        total="$(grep -rl --include='*.flow' -- "$PATTERN" "$STD" "$EX" 2>/dev/null | wc -l | tr -d ' ')"
+        say ""
+        say "$total file(s) mention '$PATTERN'"
+        ;;
+esac

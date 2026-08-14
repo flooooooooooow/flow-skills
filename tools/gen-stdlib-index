@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Regenerate references/stdlib-index.md from a Flow checkout.
+
+Usage: gen-stdlib-index [FLOW_HOME]
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+HEADER = """# Flow standard library index
+
+Generated from `lib/stdlib/` by `tools/gen-stdlib-index`. Regenerate after
+pulling the main repository.
+
+Import with a quoted path rooted at `stdlib/`:
+
+```flow
+import "stdlib/math.flow"
+import "stdlib/audio/oscillators.flow"
+import "stdlib/dynamics/state_space.flow"
+```
+
+Functions a module means to expose are marked `export function`. To see what
+one offers:
+
+```bash
+grep -n "^export function" lib/stdlib/math.flow
+```
+
+The function count below includes internal helpers, so treat it as a size
+signal rather than an API surface.
+
+---
+
+"""
+
+
+def flow_home(argv: list[str]) -> Path:
+    if len(argv) > 1:
+        return Path(argv[1])
+    env = os.environ.get("FLOW_HOME")
+    if env:
+        return Path(env)
+    default = Path.home() / "flow"
+    if (default / "lib" / "stdlib").is_dir():
+        return default
+    sys.exit("No Flow checkout found. Pass one, or set FLOW_HOME.")
+
+
+def first_comment(text: str) -> str:
+    for line in text.splitlines()[:12]:
+        s = line.strip()
+        if s.startswith("#"):
+            t = s.lstrip("#").strip()
+            if t and set(t) - set("=-"):
+                return t[:90]
+        elif s:
+            break
+    return ""
+
+
+def main() -> int:
+    home = flow_home(sys.argv)
+    root = home / "lib" / "stdlib"
+    if not root.is_dir():
+        sys.exit(f"No lib/stdlib under {home}")
+
+    rows = ["| Module | Functions | First line of the file |", "|---|---|---|"]
+    count = 0
+    for path in sorted(root.rglob("*.flow")):
+        text = path.read_text(errors="ignore")
+        funcs = sum(
+            1
+            for line in text.splitlines()
+            if line.startswith("export function") or line.startswith("function")
+        )
+        rel = path.relative_to(root).as_posix()
+        rows.append(f"| `stdlib/{rel}` | {funcs} | {first_comment(text)} |")
+        count += 1
+
+    out = Path(__file__).resolve().parent.parent / "references" / "stdlib-index.md"
+    out.write_text(HEADER + "\n".join(rows) + "\n")
+    print(f"{count} modules -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

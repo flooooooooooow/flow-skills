@@ -1,0 +1,47 @@
+# A frame loop that runs live in a window and records deterministically.
+#
+# Live:   FLOW_HOST=python flow gfx gfx.flow
+# Record: FLOW_HOST=python flow record gfx.flow --frames 200 --gif out.gif
+#
+# gfx_wait_frame paces the live window and does nothing in the recorder, so the
+# same source is correct in both.
+
+import "stdlib/gfx.flow"
+import "stdlib/keys.flow"
+
+const WIDTH: i32 = 640
+const HEIGHT: i32 = 400
+
+function main() -> i32 {
+    let g: Gfx = gfx_open(WIDTH, HEIGHT, "Flow")
+
+    let mut x: i32 = 40
+    let mut dx: i32 = 4
+
+    while !gfx_should_close(g) {
+        gfx_poll(g)
+        if gfx_key_down(g, KEY_ESC) { break }
+
+        # --- update ---
+        x = x + dx
+        if x > WIDTH - 80 {
+            x = WIDTH - 80
+            dx = -dx
+        }
+        if x < 0 {
+            x = 0
+            dx = -dx
+        }
+
+        # --- draw ---
+        gfx_clear(g, 18, 22, 28)
+        gfx_fill_rect(g, 0, HEIGHT - 40, WIDTH, 40, 30, 40, 50)
+        gfx_fill_rect(g, x, HEIGHT - 120, 80, 80, 90, 200, 140)
+        gfx_present(g)
+
+        gfx_wait_frame(g, 60)
+    }
+
+    gfx_close(g)
+    return 0
+}

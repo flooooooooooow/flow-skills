@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# flow-check - compile and run a Flow file, choosing the host that works, and
+# print the exact command that worked so it can be pasted into a report.
+#
+# Usage:
+#   flow-check program.flow            # run it
+#   flow-check --compile program.flow  # compile only
+#   flow-check --host python p.flow    # force a host
+#
+# Exit code is the program's own exit code, so a self-checking main works as a
+# test.
+
+set -uo pipefail
+# Resolve through the symlink the installer creates in ~/.local/bin.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+# shellcheck source=flow-common.sh
+if [ -f "$DIR/flow-common.sh" ]; then
+    . "$DIR/flow-common.sh"
+else
+    . "$HOME/.local/share/flow-skills/flow-common.sh"
+fi
+
+ACTION="run"
+FORCED=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --compile) ACTION="compile"; shift ;;
+        --host)    FORCED="$2"; shift 2 ;;
+        -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *)         break ;;
+    esac
+done
+
+FILE="${1:-}"
+if [ -z "$FILE" ]; then
+    say "usage: flow-check [--compile] [--host flowc|python] program.flow"
+    exit 2
+fi
+if [ ! -f "$FILE" ]; then
+    say "no such file: $FILE"
+    exit 2
+fi
+
+FLOW="$(flow_bin || true)"
+if [ -z "$FLOW" ]; then
+    say "flow not found. Run flow-doctor."
+    exit 2
+fi
+
+attempt() {
+    local host="$1"
+    printf '\n--- FLOW_HOST=%s %s %s %s\n' "$host" "$FLOW" "$ACTION" "$FILE"
+    FLOW_HOST="$host" "$FLOW" "$ACTION" "$FILE"
+}
+
+if [ -n "$FORCED" ]; then
+    attempt "$FORCED"
+    code=$?
+    printf '\ncommand: FLOW_HOST=%s flow %s %s\nexit code: %s\n' "$FORCED" "$ACTION" "$FILE" "$code"
+    exit "$code"
+fi
+
+# Stage-A first: it is much faster when the program fits the subset.
+out="$(FLOW_HOST=flowc "$FLOW" "$ACTION" "$FILE" 2>&1)"
+code=$?
+if [ "$code" = "0" ]; then
+    printf '%s\n' "$out"
+    printf '\ncommand: flow %s %s\nhost: flowc (Stage-A)\nexit code: 0\n' "$ACTION" "$FILE"
+    exit 0
+fi
+
+if printf '%s' "$out" | grep -q "Stage-A subset"; then
+    say "Stage-A host rejected the program, which is expected for println, flow"
+    say "blocks, effects, generics, and modules. Retrying on the Python host."
+else
+    printf '%s\n' "$out" | tail -20
+    say ""
+    say "Stage-A host failed for another reason. Retrying on the Python host."
+fi
+
+attempt python
+code=$?
+printf '\ncommand: FLOW_HOST=python flow %s %s\nexit code: %s\n' "$ACTION" "$FILE" "$code"
+if [ "$code" != "0" ]; then
+    say ""
+    say "Non-zero exit. If main has self-checks, the code names the failed check."
+fi
+exit "$code"

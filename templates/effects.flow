@@ -1,0 +1,98 @@
+# One service, two worlds. The business logic is written once and never learns
+# which handler it is running under.
+#
+# Run: FLOW_STRICT_EFFECTS=1 FLOW_HOST=python flow run effects.flow
+#
+# Strict effects turn an unhandled operation into an abort. Without it, an
+# operation with no handler installed falls back to a zeroed default and fails
+# silently, which is the most common effects bug.
+
+# --- The contract ----------------------------------------------------------
+
+effect Log {
+    info(msg: string) -> void,
+}
+
+effect Inventory {
+    stock_of(sku: i32) -> i32,
+}
+
+# --- Business logic. No handler parameters, no injection plumbing. ---------
+
+function place_order(sku: i32, qty: i32) -> i32 {
+    Log.info("order received")
+    let available: i32 = Inventory.stock_of(sku)
+    if available < qty {
+        Log.info("rejected")
+        return -1
+    }
+    Log.info("accepted")
+    return sku
+}
+
+# --- Handlers --------------------------------------------------------------
+
+capability ConsoleLog {
+    effect Log,
+    function info(msg: string) -> void {
+        let m: string = msg
+        printf("  log: %s\n", m)
+    },
+}
+
+capability Warehouse {
+    effect Inventory,
+    function stock_of(sku: i32) -> i32 {
+        if sku == 1001 {
+            return 8
+        }
+        return 0
+    },
+}
+
+capability EmptyWarehouse {
+    effect Inventory,
+    function stock_of(sku: i32) -> i32 {
+        return 0
+    },
+}
+
+function main() -> i32 {
+    let mut stocked: i32 = 0
+    let mut empty: i32 = 0
+
+    println("")
+    println("  under the warehouse handler")
+    handle Log with ConsoleLog {
+        handle Inventory with Warehouse {
+            stocked = place_order(1001, 2)
+        }
+    }
+
+    println("")
+    println("  under the empty-warehouse handler")
+    handle Log with ConsoleLog {
+        handle Inventory with EmptyWarehouse {
+            empty = place_order(1001, 2)
+        }
+    }
+
+    println("")
+
+    # --- Self-checks -------------------------------------------------------
+    if stocked != 1001 {
+        println("  FAIL: the stocked warehouse should have accepted the order")
+        return 1
+    }
+    if empty != -1 {
+        println("  FAIL: the empty warehouse should have rejected the order")
+        return 2
+    }
+    if stocked == empty {
+        println("  FAIL: the two handler stacks were not distinguished")
+        return 3
+    }
+
+    println("  OK: same logic, two worlds, two outcomes")
+    return 0
+}

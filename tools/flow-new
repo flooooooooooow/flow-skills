@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# flow-new - scaffold a Flow program from a template.
+#
+# Usage:
+#   flow-new basic hello.flow
+#   flow-new dynamics oscillator.flow
+#   flow-new effects service.flow
+#   flow-new gfx demo.flow
+#   flow-new list
+
+set -uo pipefail
+# Resolve through the symlink the installer creates in ~/.local/bin.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+# shellcheck source=flow-common.sh
+if [ -f "$DIR/flow-common.sh" ]; then
+    . "$DIR/flow-common.sh"
+else
+    . "$HOME/.local/share/flow-skills/flow-common.sh"
+fi
+
+# Templates sit next to the tools when run from the repo, or under the install
+# prefix when linked out.
+TEMPLATES="$DIR/../templates"
+[ -d "$TEMPLATES" ] || TEMPLATES="$HOME/.local/share/flow-skills/templates"
+
+KIND="${1:-}"
+OUT="${2:-}"
+
+if [ "$KIND" = "list" ] || [ -z "$KIND" ]; then
+    say "templates in $TEMPLATES"
+    for f in "$TEMPLATES"/*.flow; do
+        [ -e "$f" ] || continue
+        name="$(basename "$f" .flow)"
+        first="$(grep -m1 '^#' "$f" | sed 's/^# \{0,1\}//')"
+        printf '  %-10s %s\n' "$name" "$first"
+    done
+    say ""
+    say "usage: flow-new <kind> <file.flow>"
+    exit 0
+fi
+
+SRC="$TEMPLATES/$KIND.flow"
+if [ ! -f "$SRC" ]; then
+    say "no template named '$KIND'. Run: flow-new list"
+    exit 2
+fi
+if [ -z "$OUT" ]; then
+    say "usage: flow-new $KIND <file.flow>"
+    exit 2
+fi
+if [ -e "$OUT" ]; then
+    say "$OUT already exists. Refusing to overwrite it."
+    exit 2
+fi
+
+cp "$SRC" "$OUT"
+say "wrote $OUT from the $KIND template"
+say ""
+say "run it with:  flow-check $OUT"

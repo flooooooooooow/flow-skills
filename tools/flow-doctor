@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# flow-doctor - check that a machine can build and run Flow programs.
+#
+# Usage: flow-doctor [--no-smoke]
+
+set -uo pipefail
+# Resolve through the symlink the installer creates in ~/.local/bin.
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do SELF="$(readlink "$SELF")"; done
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+# shellcheck source=flow-common.sh
+if [ -f "$DIR/flow-common.sh" ]; then
+    . "$DIR/flow-common.sh"
+else
+    . "$HOME/.local/share/flow-skills/flow-common.sh"
+fi
+
+SMOKE=1
+[ "${1:-}" = "--no-smoke" ] && SMOKE=0
+
+problems=0
+note() { problems=$((problems + 1)); }
+
+say "flow-doctor"
+say ""
+
+say "toolchain"
+if command -v cc >/dev/null 2>&1; then
+    ok "C compiler: $(cc --version 2>&1 | head -1)"
+else
+    bad "no C compiler. macOS: xcode-select --install   Debian: apt install build-essential"
+    note
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+    ok "python3: $(python3 --version 2>&1)"
+else
+    bad "no python3. The full-language compiler host needs it."
+    note
+fi
+
+say ""
+say "flow"
+FLOW="$(flow_bin || true)"
+if [ -z "$FLOW" ]; then
+    bad "flow not found. brew install flooooooooooow/flow/flow, or clone the repo and set FLOW_HOME."
+    note
+else
+    ok "binary: $FLOW"
+    ok "version: $("$FLOW" version 2>&1 | head -1)"
+fi
+
+HOME_DIR="$(flow_home || true)"
+if [ -n "$HOME_DIR" ]; then
+    ok "checkout: $HOME_DIR"
+    [ -d "$HOME_DIR/lib/stdlib" ] && ok "stdlib: $(find "$HOME_DIR/lib/stdlib" -name '*.flow' | wc -l | tr -d ' ') modules" \
+        || warn "no lib/stdlib under the checkout"
+    [ -d "$HOME_DIR/examples" ] && ok "examples: $(find "$HOME_DIR/examples" -name '*.flow' | wc -l | tr -d ' ') programs" \
+        || warn "no examples under the checkout"
+else
+    warn "no source checkout found. Set FLOW_HOME to one for stdlib and example search."
+fi
+
+say ""
+say "host"
+case "${FLOW_HOST:-}" in
+    python) ok "FLOW_HOST=python (full language)" ;;
+    flowc)  warn "FLOW_HOST=flowc. println, flow blocks, and effects will fail. Consider python." ;;
+    auto)   ok "FLOW_HOST=auto" ;;
+    "")     warn "FLOW_HOST is unset, so the default flowc host runs. println will fail."
+            warn "Fix with: echo 'export FLOW_HOST=python' >> ~/.zshrc" ;;
+    *)      warn "FLOW_HOST=${FLOW_HOST} is not a known value" ;;
+esac
+
+say ""
+say "optional"
+command -v emcc  >/dev/null 2>&1 && ok "emcc present (WebAssembly)"       || warn "no emcc, so no WebAssembly builds"
+command -v llc   >/dev/null 2>&1 && ok "LLVM present (MLIR, JIT)"          || warn "no LLVM, so no MLIR or JIT. Run: flow setup"
+command -v lldb  >/dev/null 2>&1 && ok "lldb present (flow debug)"         || warn "no lldb"
+
+if [ "$SMOKE" = "1" ] && [ -n "$FLOW" ]; then
+    say ""
+    say "smoke test"
+    tmp="$(mktemp -d)"
+    cat > "$tmp/smoke.flow" <<'EOF'
+function main() -> i32 {
+    println("flow-doctor smoke test")
+    return 0
+}
+EOF
+    say "  building (first run takes around twenty seconds)"
+    if out="$(FLOW_HOST=python "$FLOW" run "$tmp/smoke.flow" 2>&1)"; then
+        if printf '%s' "$out" | grep -q "flow-doctor smoke test"; then
+            ok "compiled and ran a program"
+        else
+            bad "ran but produced no output"
+            printf '%s\n' "$out" | tail -20
+            note
+        fi
+    else
+        bad "could not compile and run a hello world"
+        printf '%s\n' "$out" | tail -20
+        note
+    fi
+    rm -rf "$tmp"
+fi
+
+say ""
+if [ "$problems" = "0" ]; then
+    say "Ready. Start with: flow-new basic hello.flow && flow-check hello.flow"
+    exit 0
+fi
+say "$problems problem(s) above need attention."
+exit 1

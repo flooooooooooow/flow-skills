@@ -1,0 +1,87 @@
+# A damped oscillator written as a flow block, with a check against the
+# analytic decay envelope.
+#
+# Run: FLOW_HOST=python flow run dynamics.flow
+#
+# state carries an initial condition. param is a model constant. `evolves as`
+# gives a derivative. The compiler generates Oscillator_new and
+# Oscillator_step, and the caller supplies dt.
+
+extern {
+    function printf(fmt: string, val: f64) -> i32
+    function fabs(x: f64) -> f64
+    function exp(x: f64) -> f64
+}
+
+flow Oscillator {
+    state position : f64 = 1.0
+    state velocity : f64 = 0.0
+    param stiffness: f64 = 4.0
+    param damping  : f64 = 0.2
+
+    position evolves as velocity
+    velocity evolves as -stiffness * position - damping * velocity
+}
+
+function main() -> i32 {
+    let dt: f64 = 0.0001
+    let steps: i32 = 100000
+
+    let mut osc: Oscillator = Oscillator_new()
+    let mut peak: f64 = 0.0
+
+    println("")
+    println("  DAMPED OSCILLATOR")
+    println("  =================")
+    println("")
+    println("      step        position        velocity")
+    println("      ----        --------        --------")
+
+    for k in 0 to steps {
+        Oscillator_step(&osc, dt)
+
+        if fabs(osc.position) > peak {
+            peak = fabs(osc.position)
+        }
+
+        if k % 20000 == 0 {
+            printf("  %8.0f", k as f64)
+            printf("   %13.6f", osc.position)
+            printf("   %13.6f", osc.velocity)
+            println("")
+        }
+    }
+
+    println("")
+
+    # --- Self-checks -------------------------------------------------------
+    if osc.position != osc.position or osc.velocity != osc.velocity {
+        println("  FAIL: state became NaN")
+        return 1
+    }
+
+    # For a lightly damped oscillator the amplitude follows the analytic
+    # envelope exp(-damping * t / 2). Check the final state against it rather
+    # than against a guessed threshold.
+    let t: f64 = (steps as f64) * dt
+    let envelope: f64 = exp(-0.2 * t / 2.0)
+
+    printf("  elapsed  : %.3f s\n", t)
+    printf("  envelope : %.6f\n", envelope)
+    printf("  position : %.6f\n", osc.position)
+    println("")
+
+    if fabs(osc.position) > envelope * 1.05 {
+        println("  FAIL: amplitude sits above the analytic decay envelope")
+        return 2
+    }
+
+    # Energy cannot have been created, so no excursion may exceed the start.
+    if peak > 1.0 + 1e-6 {
+        println("  FAIL: amplitude grew above the initial displacement")
+        return 3
+    }
+
+    println("  OK: decayed, bounded, and finite")
+    return 0
+}

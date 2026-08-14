@@ -1,0 +1,35 @@
+# A complete Flow program with self-checks.
+#
+# Run: FLOW_HOST=python flow run basic.flow
+#
+# main returns 0 for success and a distinct code per failed check, which is the
+# house style throughout the Flow repository. It makes the program a test.
+
+function add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+
+function sum_to(n: i32) -> i32 {
+    let mut total: i32 = 0
+    for i in 0 to n + 1 {
+        total = total + i
+    }
+    return total
+}
+
+function main() -> i32 {
+    println("basic template")
+
+    if add(2, 2) != 4 {
+        println("FAIL: add")
+        return 1
+    }
+
+    if sum_to(10) != 55 {
+        println("FAIL: sum_to")
+        return 2
+    }
+
+    println("OK")
+    return 0
+}
